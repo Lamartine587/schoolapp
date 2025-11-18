@@ -17,7 +17,33 @@ const questionSchema = new mongoose.Schema({
   points: {
     type: Number,
     default: 1
+  },
+  topic: String,
+  difficulty: {
+    type: String,
+    enum: ['easy', 'medium', 'hard'],
+    default: 'medium'
   }
+});
+
+const attemptSchema = new mongoose.Schema({
+  student: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    required: true
+  },
+  answers: [Number],
+  score: Number,
+  timeSpent: Number, // in minutes
+  completedAt: {
+    type: Date,
+    default: Date.now
+  },
+  questionAnalysis: [{
+    questionIndex: Number,
+    isCorrect: Boolean,
+    timeSpent: Number
+  }]
 });
 
 const quizSchema = new mongoose.Schema({
@@ -25,6 +51,7 @@ const quizSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  description: String,
   subject: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Subject',
@@ -42,6 +69,10 @@ const quizSchema = new mongoose.Schema({
     type: Number,
     default: 50
   },
+  maxAttempts: {
+    type: Number,
+    default: 1
+  },
   isActive: {
     type: Boolean,
     default: true
@@ -50,9 +81,25 @@ const quizSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
     required: true
+  },
+  attempts: [attemptSchema],
+  averageScore: Number,
+  totalAttempts: {
+    type: Number,
+    default: 0
   }
 }, {
   timestamps: true
+});
+
+// Calculate average score before saving
+quizSchema.pre('save', function(next) {
+  if (this.attempts.length > 0) {
+    const totalScore = this.attempts.reduce((sum, attempt) => sum + attempt.score, 0);
+    this.averageScore = totalScore / this.attempts.length;
+    this.totalAttempts = this.attempts.length;
+  }
+  next();
 });
 
 module.exports = mongoose.model('Quiz', quizSchema);

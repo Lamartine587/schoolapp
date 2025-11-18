@@ -5,7 +5,11 @@ const {
   createQuiz,
   updateQuiz,
   deleteQuiz,
-  submitQuiz
+  submitQuiz,
+  getQuizAnalytics,
+  getQuizzesBySubject,
+  getQuizzesByGrade,
+  searchQuizzes
 } = require('../controllers/quiz');
 
 const router = express.Router();
@@ -22,5 +26,9 @@ router.route('/:id')
   .delete(protect, authorize('teacher', 'admin'), deleteQuiz);
 
 router.post('/:id/submit', protect, submitQuiz);
+router.get('/:id/analytics', protect, authorize('teacher', 'admin'), getQuizAnalytics);
+router.get('/subject/:subjectId', getQuizzesBySubject);
+router.get('/grade/:grade', getQuizzesByGrade);
+router.get('/search', searchQuizzes);
 
 module.exports = router;

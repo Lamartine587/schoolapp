@@ -1,4 +1,3 @@
-// Simple cloudinary setup - will work when you add your credentials
 const cloudinary = require('cloudinary').v2;
 
 if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
@@ -7,6 +6,8 @@ if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && proce
     api_key: process.env.CLOUDINARY_API_KEY,
     api_secret: process.env.CLOUDINARY_API_SECRET
   });
+} else {
+  console.warn('Cloudinary credentials not found. File uploads will be stored locally.');
 }
 
 module.exports = cloudinary;

@@ -2,36 +2,44 @@ const User = require('../models/User');
 const ErrorResponse = require('../utils/errorResponse');
 const sendEmail = require('../utils/sendEmail');
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 
 // Generate JWT Token
 const sendTokenResponse = (user, statusCode, res) => {
-  const token = user.getSignedJwtToken();
+  try {
+    const token = user.getSignedJwtToken();
 
-  const options = {
-    expires: new Date(Date.now() + process.env.JWT_COOKIE_EXPIRE * 24 * 60 * 60 * 1000),
-    httpOnly: true
-  };
+    const options = {
+      expires: new Date(Date.now() + process.env.JWT_COOKIE_EXPIRE * 24 * 60 * 60 * 1000),
+      httpOnly: true
+    };
 
-  if (process.env.NODE_ENV === 'production') {
-    options.secure = true;
-  }
+    if (process.env.NODE_ENV === 'production') {
+      options.secure = true;
+    }
 
-  res
-    .status(statusCode)
-    .cookie('token', token, options)
-    .json({
-      success: true,
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        school: user.profile.school,
-        grade: user.profile.grade
-      }
+    res
+      .status(statusCode)
+      .cookie('token', token, options)
+      .json({
+        success: true,
+        token,
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          school: user.profile.school,
+          grade: user.profile.grade,
+          avatar: user.profile.avatar
+        }
+      });
+  } catch (error) {
+    console.error('Error in sendTokenResponse:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Error generating token'
     });
+  }
 };
 
 // @desc    Register user
@@ -39,17 +47,46 @@ const sendTokenResponse = (user, statusCode, res) => {
 // @access  Public
 exports.register = async (req, res, next) => {
   try {
-    const { name, email, password, role, school, grade, subjects } = req.body;
+    const { name, email, password, role, school, grade, subjects, phone, admissionNumber } = req.body;
 
-    const user = await User.create({
+    // Validate required fields
+    if (!name || !email || !password) {
+      return next(new ErrorResponse('Please provide name, email and password', 400));
+    }
+
+    // Validate role-specific fields
+    if (role === 'student' && !grade) {
+      return next(new ErrorResponse('Grade is required for students', 400));
+    }
+
+    // Validate grade format for students
+    if (role === 'student' && grade) {
+      const validGrades = ['Form 1', 'Form 2', 'Form 3', 'Form 4'];
+      if (!validGrades.includes(grade)) {
+        return next(new ErrorResponse('Grade must be one of: Form 1, Form 2, Form 3, Form 4', 400));
+      }
+    }
+
+    if ((role === 'teacher' || role === 'admin') && !school) {
+      return next(new ErrorResponse('School is required for staff', 400));
+    }
+
+    const userData = {
       name,
       email,
       password,
-      role,
+      role: role || 'student',
       'profile.school': school,
-      'profile.grade': grade,
-      subjects
-    });
+      'profile.phone': phone,
+      'profile.admissionNumber': admissionNumber,
+      subjects: subjects || []
+    };
+
+    if (role === 'student') {
+      userData['profile.grade'] = grade;
+    }
+
+    const user = await User.create(userData);
 
     sendTokenResponse(user, 200, res);
   } catch (error) {
@@ -82,6 +119,10 @@ exports.login = async (req, res, next) => {
     if (!isMatch) {
       return next(new ErrorResponse('Invalid credentials', 401));
     }
+
+    // Update last login
+    user.lastLogin = new Date();
+    await user.save();
 
     sendTokenResponse(user, 200, res);
   } catch (error) {
@@ -117,16 +158,7 @@ exports.forgotPassword = async (req, res, next) => {
     }
 
     // Get reset token
-    const resetToken = crypto.randomBytes(20).toString('hex');
-
-    // Hash token and set to resetPasswordToken field
-    user.resetPasswordToken = crypto
-      .createHash('sha256')
-      .update(resetToken)
-      .digest('hex');
-
-    // Set expire
-    user.resetPasswordExpire = Date.now() + 10 * 60 * 1000; // 10 minutes
+    const resetToken = user.getResetPasswordToken();
 
     await user.save({ validateBeforeSave: false });
 

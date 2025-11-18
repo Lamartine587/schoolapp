@@ -8,75 +8,63 @@ const ErrorResponse = require('../utils/errorResponse');
 // @access  Public
 exports.getQuizzes = async (req, res, next) => {
   try {
-    let query;
+    let query = { isActive: true };
 
     // Copy req.query
     const reqQuery = { ...req.query };
 
     // Fields to exclude
     const removeFields = ['select', 'sort', 'page', 'limit'];
-
-    // Loop over removeFields and delete them from reqQuery
     removeFields.forEach(param => delete reqQuery[param]);
 
     // Create query string
     let queryStr = JSON.stringify(reqQuery);
-
-    // Create operators ($gt, $gte, etc)
     queryStr = queryStr.replace(/\b(gt|gte|lt|lte|in)\b/g, match => `$${match}`);
 
-    // Finding resource
-    query = Quiz.find(JSON.parse(queryStr))
+    query = { ...query, ...JSON.parse(queryStr) };
+
+    // If student, show only their form level
+    if (req.user && req.user.role === 'student') {
+      query.formLevel = req.user.profile.grade;
+    }
+
+    let quizzesQuery = Quiz.find(query)
       .populate('subject', 'name formLevel image')
       .populate('createdBy', 'name profile.avatar');
 
     // Select Fields
     if (req.query.select) {
       const fields = req.query.select.split(',').join(' ');
-      query = query.select(fields);
+      quizzesQuery = quizzesQuery.select(fields);
     }
 
     // Sort
     if (req.query.sort) {
       const sortBy = req.query.sort.split(',').join(' ');
-      query = query.sort(sortBy);
+      quizzesQuery = quizzesQuery.sort(sortBy);
     } else {
-      query = query.sort('-createdAt');
+      quizzesQuery = quizzesQuery.sort('-createdAt');
     }
 
     // Pagination
     const page = parseInt(req.query.page, 10) || 1;
     const limit = parseInt(req.query.limit, 10) || 10;
     const startIndex = (page - 1) * limit;
-    const endIndex = page * limit;
-    const total = await Quiz.countDocuments(JSON.parse(queryStr));
+    const total = await Quiz.countDocuments(query);
 
-    query = query.skip(startIndex).limit(limit);
+    quizzesQuery = quizzesQuery.skip(startIndex).limit(limit);
 
-    // Executing query
-    const quizzes = await query;
-
-    // Pagination result
-    const pagination = {};
-
-    if (endIndex < total) {
-      pagination.next = {
-        page: page + 1,
-        limit
-      };
-    }
-
-    if (startIndex > 0) {
-      pagination.prev = {
-        page: page - 1,
-        limit
-      };
-    }
+    const quizzes = await quizzesQuery;
 
     res.status(200).json({
       success: true,
       count: quizzes.length,
-      pagination,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit)
+      },
       data: quizzes
     });
   } catch (error) {
@@ -97,6 +85,14 @@ exports.getQuiz = async (req, res, next) => {
       return next(new ErrorResponse('Quiz not found', 404));
     }
 
+    // If student has attempted, include their attempt
+    if (req.user && req.user.role === 'student') {
+      const studentAttempt = quiz.attempts.find(
+        attempt => attempt.student.toString() === req.user.id
+      );
+      quiz._doc.studentAttempt = studentAttempt || null;
+    }
+
     res.status(200).json({
       success: true,
       data: quiz
@@ -111,10 +107,8 @@ exports.getQuiz = async (req, res, next) => {
 // @access  Private (Teacher/Admin)
 exports.createQuiz = async (req, res, next) => {
   try {
-    // Add logged in user to req.body
     req.body.createdBy = req.user.id;
 
-    // Validate questions
     if (!req.body.questions || req.body.questions.length === 0) {
       return next(new ErrorResponse('Please add at least one question', 400));
     }
@@ -137,7 +131,6 @@ exports.createQuiz = async (req, res, next) => {
 
     const quiz = await Quiz.create(req.body);
 
-    // Populate the created quiz
     const populatedQuiz = await Quiz.findById(quiz._id)
       .populate('subject', 'name formLevel')
       .populate('createdBy', 'name profile.avatar');
@@ -239,14 +232,24 @@ exports.submitQuiz = async (req, res, next) => {
       return next(new ErrorResponse('Quiz not found', 404));
     }
 
-    const { answers, timeSpent } = req.body; // timeSpent in minutes
+    const { answers, timeSpent } = req.body;
 
     if (!answers || !Array.isArray(answers) || answers.length !== quiz.questions.length) {
       return next(new ErrorResponse('Please provide answers for all questions', 400));
     }
 
+    // Check if student has already attempted
+    const existingAttempt = quiz.attempts.find(
+      attempt => attempt.student.toString() === req.user.id
+    );
+
+    if (existingAttempt && quiz.maxAttempts <= quiz.attempts.filter(
+      a => a.student.toString() === req.user.id
+    ).length) {
+      return next(new ErrorResponse('Maximum attempts reached for this quiz', 400));
+    }
+
     let score = 0;
-    const results = [];
     const questionAnalysis = [];
 
     quiz.questions.forEach((question, index) => {
@@ -257,19 +260,10 @@ exports.submitQuiz = async (req, res, next) => {
         score += question.points || 1;
       }
       
-      results.push({
-        question: question.question,
-        userAnswer: userAnswer,
-        correctAnswer: question.correctAnswer,
-        isCorrect,
-        explanation: question.explanation
-      });
-
       questionAnalysis.push({
-        questionId: question._id,
-        topic: question.topic || quiz.topic,
+        questionIndex: index,
         isCorrect,
-        timeSpent: timeSpent ? timeSpent / quiz.questions.length : 0 // approximate per question
+        timeSpent: timeSpent ? timeSpent / quiz.questions.length : 0
       });
     });
 
@@ -277,51 +271,50 @@ exports.submitQuiz = async (req, res, next) => {
     const percentage = Math.round((score / totalPoints) * 100);
     const passed = percentage >= quiz.passingScore;
 
-    // Save progress
-    const progress = await Progress.create({
+    // Add attempt to quiz
+    quiz.attempts.push({
       student: req.user.id,
-      subject: quiz.subject,
-      topic: quiz.topic,
-      completed: true,
+      answers,
       score: percentage,
       timeSpent: timeSpent || 0,
-      quizResults: [{
-        quiz: quiz._id,
-        score: percentage,
-        totalQuestions: quiz.questions.length,
-        correctAnswers: score,
-        passed: passed,
-        completedAt: new Date(),
-        questionAnalysis: questionAnalysis
-      }]
+      questionAnalysis,
+      completedAt: new Date()
     });
 
-    // Update user's overall progress and ranking
-    const user = await User.findById(req.user.id);
-    
-    // Calculate new average score
-    const totalQuizzes = user.progress.quizzesTaken + 1;
-    const newAverageScore = Math.round(
-      (user.progress.averageScore * user.progress.quizzesTaken + percentage) / totalQuizzes
+    await quiz.save();
+
+    // Save progress
+    const progress = await Progress.findOneAndUpdate(
+      { student: req.user.id, subject: quiz.subject },
+      {
+        $push: {
+          quizResults: {
+            quiz: quiz._id,
+            score: percentage,
+            totalQuestions: quiz.questions.length,
+            correctAnswers: score,
+            completedAt: new Date(),
+            timeSpent: timeSpent || 0,
+            passed
+          },
+          performanceTrend: {
+            date: new Date(),
+            score: percentage,
+            type: 'quiz'
+          }
+        },
+        lastAccessed: new Date()
+      },
+      { new: true, upsert: true }
     );
 
+    // Update user's overall progress
     await User.findByIdAndUpdate(req.user.id, {
       $inc: {
         'progress.quizzesTaken': 1,
-        'progress.totalStudyTime': timeSpent || 30,
-        'progress.totalLessonsCompleted': 0.3 // weight for quiz completion
-      },
-      $set: {
-        'progress.averageScore': newAverageScore
+        'progress.totalStudyTime': timeSpent || 30
       }
     });
-
-    // Update streak and ranking
-    await user.updateStreak();
-    await user.updateRanking();
-
-    // Check for badges
-    await checkAndAwardBadges(user._id, percentage, quiz);
 
     res.status(200).json({
       success: true,
@@ -329,11 +322,10 @@ exports.submitQuiz = async (req, res, next) => {
         score: percentage,
         totalQuestions: quiz.questions.length,
         correctAnswers: score,
-        passed: passed,
+        passed,
         timeSpent: timeSpent || 0,
         performance: getPerformanceFeedback(percentage),
-        results: results,
-        progressId: progress._id
+        attemptId: quiz.attempts[quiz.attempts.length - 1]._id
       }
     });
   } catch (error) {
@@ -346,40 +338,39 @@ exports.submitQuiz = async (req, res, next) => {
 // @access  Private (Teacher/Admin)
 exports.getQuizAnalytics = async (req, res, next) => {
   try {
-    const quiz = await Quiz.findById(req.params.id);
+    const quiz = await Quiz.findById(req.params.id)
+      .populate('attempts.student', 'name profile.avatar profile.grade profile.school');
     
     if (!quiz) {
       return next(new ErrorResponse('Quiz not found', 404));
     }
 
-    // Make sure user is quiz owner or admin
     if (quiz.createdBy.toString() !== req.user.id && req.user.role !== 'admin') {
       return next(new ErrorResponse('Not authorized to view analytics for this quiz', 403));
     }
 
-    // Get all progress records for this quiz
-    const quizProgress = await Progress.find({
-      'quizResults.quiz': quiz._id
-    })
-      .populate('student', 'name profile.avatar profile.grade profile.school')
-      .select('student score completedAt quizResults');
-
     const analytics = {
-      totalAttempts: quizProgress.length,
-      averageScore: quizProgress.length > 0 ? 
-        Math.round(quizProgress.reduce((acc, curr) => acc + curr.score, 0) / quizProgress.length) : 0,
-      passingRate: quizProgress.length > 0 ?
-        Math.round((quizProgress.filter(p => p.score >= quiz.passingScore).length / quizProgress.length) * 100) : 0,
-      difficultyAnalysis: analyzeQuizDifficulty(quiz, quizProgress),
-      topPerformers: quizProgress
+      totalAttempts: quiz.attempts.length,
+      averageScore: quiz.averageScore || 0,
+      passingRate: quiz.attempts.length > 0 ?
+        Math.round((quiz.attempts.filter(a => a.score >= quiz.passingScore).length / quiz.attempts.length) * 100) : 0,
+      topPerformers: quiz.attempts
         .sort((a, b) => b.score - a.score)
         .slice(0, 5)
-        .map(p => ({
-          student: p.student,
-          score: p.score,
-          completedAt: p.completedAt
+        .map(attempt => ({
+          student: attempt.student,
+          score: attempt.score,
+          completedAt: attempt.completedAt
         })),
-      questionStats: calculateQuestionStats(quiz, quizProgress)
+      questionStats: calculateQuestionStats(quiz),
+      timeAnalysis: {
+        averageTime: quiz.attempts.length > 0 ?
+          Math.round(quiz.attempts.reduce((sum, a) => sum + a.timeSpent, 0) / quiz.attempts.length) : 0,
+        fastestTime: quiz.attempts.length > 0 ?
+          Math.min(...quiz.attempts.map(a => a.timeSpent)) : 0,
+        slowestTime: quiz.attempts.length > 0 ?
+          Math.max(...quiz.attempts.map(a => a.timeSpent)) : 0
+      }
     };
 
     res.status(200).json({
@@ -489,8 +480,7 @@ exports.searchQuizzes = async (req, res, next) => {
   }
 };
 
-// Helper Functions
-
+// Helper functions
 const getPerformanceFeedback = (score) => {
   if (score >= 90) return { level: 'Excellent', message: 'Outstanding performance! Keep up the great work!' };
   if (score >= 80) return { level: 'Very Good', message: 'Great job! You have a strong understanding of the topic.' };
@@ -500,24 +490,11 @@ const getPerformanceFeedback = (score) => {
   return { level: 'Needs Improvement', message: 'Keep studying! Focus on the fundamentals and try again.' };
 };
 
-const analyzeQuizDifficulty = (quiz, progress) => {
-  if (progress.length === 0) {
-    return { level: 'Unknown', message: 'No attempts yet' };
-  }
-
-  const avgScore = progress.reduce((acc, curr) => acc + curr.score, 0) / progress.length;
-  
-  if (avgScore >= 80) return { level: 'Easy', avgScore: Math.round(avgScore) };
-  if (avgScore >= 60) return { level: 'Moderate', avgScore: Math.round(avgScore) };
-  if (avgScore >= 40) return { level: 'Challenging', avgScore: Math.round(avgScore) };
-  return { level: 'Difficult', avgScore: Math.round(avgScore) };
-};
-
-const calculateQuestionStats = (quiz, progress) => {
+const calculateQuestionStats = (quiz) => {
   return quiz.questions.map((question, index) => {
-    const attempts = progress.length;
-    const correctAnswers = progress.filter(p => 
-      p.quizResults[0].questionAnalysis[index]?.isCorrect
+    const attempts = quiz.attempts.length;
+    const correctAnswers = quiz.attempts.filter(attempt => 
+      attempt.questionAnalysis[index]?.isCorrect
     ).length;
     
     const correctRate = attempts > 0 ? (correctAnswers / attempts) * 100 : 0;
@@ -529,46 +506,4 @@ const calculateQuestionStats = (quiz, progress) => {
       difficulty: correctRate >= 70 ? 'Easy' : correctRate >= 40 ? 'Moderate' : 'Hard'
     };
   });
-};
-
-const checkAndAwardBadges = async (userId, score, quiz) => {
-  const user = await User.findById(userId);
-  const badges = [];
-
-  // Perfect Score Badge
-  if (score === 100) {
-    badges.push({
-      name: 'Perfect Score',
-      icon: '⭐',
-      earnedAt: new Date(),
-      description: `Scored 100% on ${quiz.title}`
-    });
-  }
-
-  // First Quiz Badge
-  if (user.progress.quizzesTaken === 0) {
-    badges.push({
-      name: 'First Quiz',
-      icon: '🎯',
-      earnedAt: new Date(),
-      description: 'Completed your first quiz'
-    });
-  }
-
-  // Streak Badges
-  if (user.ranking.streak.current >= 7) {
-    badges.push({
-      name: 'Weekly Warrior',
-      icon: '🔥',
-      earnedAt: new Date(),
-      description: '7-day study streak'
-    });
-  }
-
-  // Add badges to user
-  if (badges.length > 0) {
-    await User.findByIdAndUpdate(userId, {
-      $push: { 'ranking.badges': { $each: badges } }
-    });
-  }
 };

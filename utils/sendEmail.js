@@ -12,10 +12,11 @@ const sendEmail = async (options) => {
 
   // Define email options
   const mailOptions = {
-    from: 'Kenyan School Learning App <noreply@learnke.com>',
+    from: 'Jipange App <noreply@learnke.com>',
     to: options.email,
     subject: options.subject,
     text: options.message,
+    // html: options.html (you can add HTML version later)
   };
 
   // Send email
