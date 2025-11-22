@@ -123,6 +123,62 @@ exports.submitAssignment = async (req, res, next) => {
   }
 };
 
+// @desc    Get teacher's assignments
+// @route   GET /api/v1/assignments?teacher=true
+// @access  Private (Teacher)
+exports.getTeacherAssignments = async (req, res, next) => {
+  try {
+    const { page = 1, limit = 10, status } = req.query;
+    const teacherId = req.user.id;
+
+    let query = { teacher: teacherId };
+
+    if (status === 'published') {
+      query.isPublished = true;
+    } else if (status === 'draft') {
+      query.isPublished = false;
+    }
+
+    const assignments = await Assignment.find(query)
+      .populate('subject', 'name')
+      .populate('submissions.student', 'name profile.avatar')
+      .sort('-createdAt')
+      .limit(limit * 1)
+      .skip((page - 1) * limit);
+
+    // Calculate submission stats
+    const assignmentsWithStats = assignments.map(assignment => {
+      const totalSubmissions = assignment.submissions.length;
+      const pendingGrading = assignment.submissions.filter(
+        sub => sub.status === 'submitted'
+      ).length;
+      const graded = assignment.submissions.filter(
+        sub => sub.status === 'graded'
+      ).length;
+
+      return {
+        ...assignment.toObject(),
+        stats: {
+          totalSubmissions,
+          pendingGrading,
+          graded
+        }
+      };
+    });
+
+    const total = await Assignment.countDocuments(query);
+
+    res.status(200).json({
+      success: true,
+      count: assignmentsWithStats.length,
+      total,
+      data: assignmentsWithStats
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Get assignment details
 // @route   GET /api/v1/assignments/:id
 // @access  Private

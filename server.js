@@ -21,28 +21,30 @@ const parent = require('./routes/parent');
 const assignments = require('./routes/assignments');
 const studyMaterials = require('./routes/study-materials');
 const notifications = require('./routes/notifications');
+const emailVerification = require('./routes/emailVerification'); // Add this
 
 const app = express();
 
-// Body parser
-app.use(express.json({ limit: '10mb' }));
+// Body parser - MOVE THIS TO TOP and fix duplicate
+app.use(express.json({ limit: '500mb' }));
+app.use(express.urlencoded({ extended: true, limit: '500mb' }));
 
-// Sanitize data
-app.use(mongoSanitize());
+// CORS configuration - UPDATE THIS
+app.use(cors({
+  origin: ['http://localhost:3001', 'http://127.0.0.1:3000'],
+  credentials: true
+}));
 
-// Prevent XSS attacks
-app.use(xss());
-
-// Prevent parameter pollution
-app.use(hpp());
-
-// Set security headers
+// Security middleware
 app.use(helmet());
+app.use(mongoSanitize());
+app.use(xss());
+app.use(hpp());
 
 // Rate limiting
 const limiter = rateLimit({
   windowMs: 10 * 60 * 1000, // 10 mins
-  max: 100,
+  max: 1000, // Increased for development
   message: {
     success: false,
     error: 'Too many requests from this IP, please try again later.'
@@ -50,21 +52,19 @@ const limiter = rateLimit({
 });
 app.use(limiter);
 
-// Enable CORS
-app.use(cors());
-
 // Request logging
 app.use((req, res, next) => {
   console.log(`${new Date().toISOString()} - ${req.method} ${req.originalUrl}`);
   next();
 });
 
+// Test route
 app.get('/api/v1/test', (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: 'Server is running and accessible',
-        timestamp: new Date().toISOString()
-    });
+  res.status(200).json({
+    success: true,
+    message: 'Server is running and accessible',
+    timestamp: new Date().toISOString()
+  });
 });
 
 // Health check
@@ -73,7 +73,8 @@ app.get('/api/v1/health', (req, res) => {
     success: true,
     message: 'Server is running healthy',
     timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV
+    environment: process.env.NODE_ENV,
+    database: mongoose.connection.readyState === 1 ? 'Connected' : 'Disconnected'
   });
 });
 
@@ -84,6 +85,8 @@ app.get('/api/v1/debug/routes', (req, res) => {
     'GET /api/v1/debug/routes',
     'POST /api/v1/auth/register',
     'POST /api/v1/auth/login', 
+    'POST /api/v1/auth/verify-email', // Added
+    'POST /api/v1/auth/resend-verification', // Added
     'GET /api/v1/auth/me',
     'POST /api/v1/auth/forgotpassword',
     'PUT /api/v1/auth/resetpassword/:resettoken',
@@ -127,12 +130,16 @@ app.get('/api/v1/debug/routes', (req, res) => {
     'POST /api/v1/teacher/study-materials',
     'GET /api/v1/teacher/analytics/class',
     'GET /api/v1/parent/dashboard',
+    'GET /api/v1/parent/upcoming-assignments', // Added
+    'GET /api/v1/parent/recent-progress', // Added
+    'GET /api/v1/parent/concerns', // Added
     'POST /api/v1/parent/link-student',
     'POST /api/v1/parent/verify-link',
     'GET /api/v1/parent/children/:childId/progress',
     'GET /api/v1/parent/children/:childId/concerns',
     'POST /api/v1/parent/contact-teacher',
     'GET /api/v1/assignments',
+    'GET /api/v1/assignments?teacher=true', // Added
     'GET /api/v1/assignments/:id',
     'POST /api/v1/assignments/:id/submit',
     'GET /api/v1/study-materials',
@@ -160,6 +167,7 @@ app.get('/api/v1/debug/routes', (req, res) => {
 
 // Mount routers
 app.use('/api/v1/auth', auth);
+app.use('/api/v1/auth', emailVerification); // Add email verification routes
 app.use('/api/v1/users', users);
 app.use('/api/v1/subjects', subjects);
 app.use('/api/v1/quizzes', quizzes);

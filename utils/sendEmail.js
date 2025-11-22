@@ -1,7 +1,7 @@
+// utils/sendEmail.js
 const nodemailer = require('nodemailer');
 
 const sendEmail = async (options) => {
-  // Create transporter
   const transporter = nodemailer.createTransport({
     service: process.env.EMAIL_SERVICE,
     auth: {
@@ -10,16 +10,14 @@ const sendEmail = async (options) => {
     },
   });
 
-  // Define email options
   const mailOptions = {
-    from: 'Jipange App <noreply@learnke.com>',
+    from: 'Jipange Learn <noreply@jipangelearn.com>',
     to: options.email,
     subject: options.subject,
     text: options.message,
-    // html: options.html (you can add HTML version later)
+    html: options.html // Add this line for HTML emails
   };
 
-  // Send email
   await transporter.sendMail(mailOptions);
 };
 

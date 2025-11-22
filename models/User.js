@@ -124,7 +124,7 @@ const userSchema = new mongoose.Schema({
   progress: {
     totalLessonsCompleted: { type: Number, default: 0 },
     averageScore: { type: Number, default: 0 },
-    totalStudyTime: { type: Number, default: 0 },
+    totalStudyTime: { type: Number, default: 0 }, // in minutes
     quizzesTaken: { type: Number, default: 0 },
     assignmentsCompleted: { type: Number, default: 0 },
     lastActivity: {
@@ -133,7 +133,7 @@ const userSchema = new mongoose.Schema({
     },
     weeklyGoal: {
       type: Number,
-      default: 300
+      default: 300 // minutes
     }
   },
 
@@ -266,6 +266,19 @@ userSchema.virtual('performance.level').get(function() {
   return 'needs improvement';
 });
 
+// Virtual for performance message
+userSchema.virtual('performance.message').get(function() {
+  const level = this.performance.level;
+  const messages = {
+    'excellent': 'Outstanding performance! Keep up the great work!',
+    'very good': 'Great job! You have a strong understanding of the material.',
+    'good': 'Good work! Review the areas you found challenging.',
+    'average': 'Not bad! Focus on improving your weaker subjects.',
+    'needs improvement': 'Keep studying! Focus on the fundamentals.'
+  };
+  return messages[level] || 'Keep working hard!';
+});
+
 // Indexes for better performance
 userSchema.index({ email: 1 });
 userSchema.index({ role: 1 });
@@ -273,6 +286,8 @@ userSchema.index({ 'profile.grade': 1 });
 userSchema.index({ 'ranking.overallScore': -1 });
 userSchema.index({ 'ranking.streak.current': -1 });
 userSchema.index({ 'progress.lastActivity': -1 });
+userSchema.index({ emailVerificationToken: 1 });
+userSchema.index({ resetPasswordToken: 1 });
 
 // Pre-save middleware for password hashing
 userSchema.pre('save', async function(next) {
@@ -349,6 +364,31 @@ userSchema.methods.getEmailVerificationToken = function() {
   this.emailVerificationExpire = Date.now() + 24 * 60 * 60 * 1000;
 
   return verificationToken;
+};
+
+// Method to verify email
+userSchema.methods.verifyEmail = function(token) {
+  // Hash token
+  const hashedToken = crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex');
+
+  // Check if token matches and hasn't expired
+  if (this.emailVerificationToken !== hashedToken) {
+    return false;
+  }
+
+  if (this.emailVerificationExpire < Date.now()) {
+    return false;
+  }
+
+  // Mark as verified and clear token
+  this.isVerified = true;
+  this.emailVerificationToken = undefined;
+  this.emailVerificationExpire = undefined;
+
+  return true;
 };
 
 // Method to check if user is recently active (logged in within last 30 days)
@@ -506,6 +546,23 @@ userSchema.methods.updateQuizScore = async function(score, subject) {
   await this.updateRanking();
 };
 
+// Method to update assignment completion
+userSchema.methods.updateAssignmentCompletion = async function(score, maxPoints) {
+  this.progress.assignmentsCompleted += 1;
+  
+  // Update average score if this assignment was graded
+  if (score !== undefined && maxPoints !== undefined) {
+    const percentage = (score / maxPoints) * 100;
+    const totalGradedAssignments = this.progress.assignmentsCompleted;
+    this.progress.averageScore = Math.round(
+      (this.progress.averageScore * (totalGradedAssignments - 1) + percentage) / totalGradedAssignments
+    );
+  }
+  
+  await this.save();
+  await this.updateRanking();
+};
+
 // Static method to get leaderboard
 userSchema.statics.getLeaderboard = function(grade = null, limit = 50) {
   const matchStage = { role: 'student', isActive: true };
@@ -547,14 +604,116 @@ userSchema.statics.getUserStats = function(userId) {
         totalStudyTime: '$progress.totalStudyTime',
         lessonsCompleted: '$progress.totalLessonsCompleted',
         quizzesTaken: '$progress.quizzesTaken',
+        assignmentsCompleted: '$progress.assignmentsCompleted',
         averageScore: '$progress.averageScore',
         badgesCount: { $size: '$ranking.badges' },
-        studyGoalProgress: '$progress.studyGoalProgress',
+        studyGoalProgress: {
+          $min: [
+            100,
+            {
+              $round: [
+                {
+                  $multiply: [
+                    { $divide: ['$progress.totalStudyTime', '$progress.weeklyGoal'] },
+                    100
+                  ]
+                }
+              ]
+            }
+          ]
+        },
         performanceLevel: '$performance.level',
+        performanceMessage: '$performance.message',
         joinDate: '$createdAt'
       }
     }
   ]);
+};
+
+// Static method to find user by email verification token
+userSchema.statics.findByEmailVerificationToken = function(token) {
+  const hashedToken = crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex');
+
+  return this.findOne({
+    emailVerificationToken: hashedToken,
+    emailVerificationExpire: { $gt: Date.now() }
+  });
+};
+
+// Static method to find user by reset password token
+userSchema.statics.findByResetPasswordToken = function(token) {
+  const hashedToken = crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex');
+
+  return this.findOne({
+    resetPasswordToken: hashedToken,
+    resetPasswordExpire: { $gt: Date.now() }
+  });
+};
+
+// Method to get public profile (for leaderboard and public views)
+userSchema.methods.getPublicProfile = function() {
+  return {
+    _id: this._id,
+    name: this.name,
+    profile: {
+      avatar: this.profile.avatar,
+      grade: this.profile.grade,
+      school: this.profile.school
+    },
+    ranking: {
+      overallScore: this.ranking.overallScore,
+      rank: this.ranking.rank,
+      streak: this.ranking.streak.current,
+      badges: this.ranking.badges
+    },
+    progress: {
+      averageScore: this.progress.averageScore,
+      totalStudyTime: this.progress.totalStudyTime
+    },
+    performance: {
+      level: this.performance.level,
+      message: this.performance.message
+    }
+  };
+};
+
+// Method to check if user can view another user's profile
+userSchema.methods.canViewProfile = function(targetUserId) {
+  // Users can always view their own profile
+  if (this._id.equals(targetUserId)) return true;
+  
+  // Teachers can view their students' profiles
+  if (this.role === 'teacher') {
+    // This would need additional logic to check teacher-student relationship
+    return true;
+  }
+  
+  // Parents can view their children's profiles
+  if (this.role === 'parent') {
+    return this.children.some(child => child.student.equals(targetUserId));
+  }
+  
+  // Check privacy settings
+  const targetUser = this.constructor.findById(targetUserId);
+  if (!targetUser) return false;
+  
+  switch (targetUser.accountSettings.privacyLevel) {
+    case 'public':
+      return true;
+    case 'friends_only':
+      // This would need friendship logic
+      return false;
+    case 'private':
+      return false;
+    default:
+      return false;
+  }
 };
 
 module.exports = mongoose.model('User', userSchema);

@@ -1,106 +1,155 @@
+import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
-import ProtectedRoute from './utils/ProtectedRoute';
-import Layout from './components/Layout/Layout';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { NotificationProvider } from './context/NotificationContext';
+import Layout from './components/common/Layout';
+import LandingPage from './pages/LandingPage';
+import Login from './pages/auth/Login';
+import Register from './pages/auth/Register';
+import Agreement from './pages/auth/Agreement';
+import EmailVerification from './pages/auth/EmailVerification';
+import StudentDashboard from './pages/student/Dashboard';
+import TeacherDashboard from './pages/teacher/Dashboard';
+import ParentDashboard from './pages/parent/Dashboard';
+import Settings from './pages/common/Settings';
 
-// Auth Pages
-import Login from './pages/Auth/Login';
-import Register from './pages/Auth/Register';
+// Protected Route Component
+const ProtectedRoute = ({ children, requiredRole }) => {
+  const { user, loading } = useAuth();
 
-// Main Pages
-import Dashboard from './pages/Dashboard/Dashboard';
-import Assignments from './pages/Assignments/Assignments';
-import Progress from './pages/Progress/Progress';
-import Profile from './pages/Profile/Profile';
+  if (loading) {
+    return (
+      <div className="flex justify-center items-center min-h-screen">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      </div>
+    );
+  }
 
-// Teacher Pages
-import TeacherDashboard from './pages/Teacher/TeacherDashboard';
-import TeacherAssignments from './pages/Teacher/TeacherAssignments';
-import TeacherStudents from './pages/Teacher/TeacherStudents';
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
 
-// Parent Pages
-import ParentProgress from './pages/Progress/ParentProgress';
+  if (requiredRole && user.role !== requiredRole) {
+    return <Navigate to="/" replace />;
+  }
+
+  return children;
+};
+
+// Public Route Component (redirect to dashboard if already authenticated)
+const PublicRoute = ({ children }) => {
+  const { user } = useAuth();
+  
+  if (user) {
+    // Redirect to appropriate dashboard based on role
+    switch (user.role) {
+      case 'student':
+        return <Navigate to="/student/dashboard" replace />;
+      case 'teacher':
+        return <Navigate to="/teacher/dashboard" replace />;
+      case 'parent':
+        return <Navigate to="/parent/dashboard" replace />;
+      default:
+        return <Navigate to="/" replace />;
+    }
+  }
+
+  return children;
+};
+
+function AppContent() {
+  return (
+    <Layout>
+      <Routes>
+        {/* Public Routes */}
+        <Route path="/" element={<LandingPage />} />
+        <Route 
+          path="/login" 
+          element={
+            <PublicRoute>
+              <Login />
+            </PublicRoute>
+          } 
+        />
+        <Route 
+          path="/register" 
+          element={
+            <PublicRoute>
+              <Register />
+            </PublicRoute>
+          } 
+        />
+        <Route 
+          path="/agreement" 
+          element={
+            <PublicRoute>
+              <Agreement />
+            </PublicRoute>
+          } 
+        />
+        <Route 
+          path="/verify-email" 
+          element={
+            <PublicRoute>
+              <EmailVerification />
+            </PublicRoute>
+          } 
+        />
+
+        {/* Protected Routes - Student */}
+        <Route 
+          path="/student/dashboard" 
+          element={
+            <ProtectedRoute requiredRole="student">
+              <StudentDashboard />
+            </ProtectedRoute>
+          } 
+        />
+
+        {/* Protected Routes - Teacher */}
+        <Route 
+          path="/teacher/dashboard" 
+          element={
+            <ProtectedRoute requiredRole="teacher">
+              <TeacherDashboard />
+            </ProtectedRoute>
+          } 
+        />
+
+        {/* Protected Routes - Parent */}
+        <Route 
+          path="/parent/dashboard" 
+          element={
+            <ProtectedRoute requiredRole="parent">
+              <ParentDashboard />
+            </ProtectedRoute>
+          } 
+        />
+
+        {/* Common Protected Routes */}
+        <Route 
+          path="/settings" 
+          element={
+            <ProtectedRoute>
+              <Settings />
+            </ProtectedRoute>
+          } 
+        />
+
+        {/* Fallback route */}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
+}
 
 function App() {
   return (
     <Router>
       <AuthProvider>
-        <Routes>
-          {/* Public Routes */}
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          
-          {/* Student Routes */}
-          <Route path="/dashboard" element={
-            <ProtectedRoute>
-              <Layout>
-                <Dashboard />
-              </Layout>
-            </ProtectedRoute>
-          } />
-          
-          <Route path="/assignments" element={
-            <ProtectedRoute>
-              <Layout>
-                <Assignments />
-              </Layout>
-            </ProtectedRoute>
-          } />
-          
-          <Route path="/progress" element={
-            <ProtectedRoute>
-              <Layout>
-                <Progress />
-              </Layout>
-            </ProtectedRoute>
-          } />
-
-          {/* Teacher Routes */}
-          <Route path="/teacher" element={
-            <ProtectedRoute requiredRole="teacher">
-              <Layout>
-                <TeacherDashboard />
-              </Layout>
-            </ProtectedRoute>
-          } />
-
-          <Route path="/teacher/assignments" element={
-            <ProtectedRoute requiredRole="teacher">
-              <Layout>
-                <TeacherAssignments />
-              </Layout>
-            </ProtectedRoute>
-          } />
-
-          <Route path="/teacher/students" element={
-            <ProtectedRoute requiredRole="teacher">
-              <Layout>
-                <TeacherStudents />
-              </Layout>
-            </ProtectedRoute>
-          } />
-
-          {/* Parent Routes */}
-          <Route path="/parent/progress" element={
-            <ProtectedRoute requiredRole="parent">
-              <Layout>
-                <ParentProgress />
-              </Layout>
-            </ProtectedRoute>
-          } />
-
-          {/* Common Routes */}
-          <Route path="/profile" element={
-            <ProtectedRoute>
-              <Layout>
-                <Profile />
-              </Layout>
-            </ProtectedRoute>
-          } />
-
-          {/* Default redirect */}
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
+        <NotificationProvider>
+          <AppContent />
+        </NotificationProvider>
       </AuthProvider>
     </Router>
   );

@@ -284,3 +284,86 @@ exports.logout = async (req, res, next) => {
     next(error);
   }
 };
+
+// @desc    Register user
+// @route   POST /api/v1/auth/register
+// @access  Public
+exports.register = async (req, res, next) => {
+  try {
+    const { name, email, password, role, school, grade, subjects, phone, admissionNumber } = req.body;
+
+    // Validate required fields
+    if (!name || !email || !password) {
+      return next(new ErrorResponse('Please provide name, email and password', 400));
+    }
+
+    // Validate role-specific fields
+    if (role === 'student' && !grade) {
+      return next(new ErrorResponse('Grade is required for students', 400));
+    }
+
+    // Validate grade format for students
+    if (role === 'student' && grade) {
+      const validGrades = ['Form 1', 'Form 2', 'Form 3', 'Form 4'];
+      if (!validGrades.includes(grade)) {
+        return next(new ErrorResponse('Grade must be one of: Form 1, Form 2, Form 3, Form 4', 400));
+      }
+    }
+
+    if ((role === 'teacher' || role === 'admin') && !school) {
+      return next(new ErrorResponse('School is required for staff', 400));
+    }
+
+    const userData = {
+      name,
+      email,
+      password,
+      role: role || 'student',
+      'profile.school': school,
+      'profile.phone': phone,
+      'profile.admissionNumber': admissionNumber,
+      subjects: subjects || []
+    };
+
+    if (role === 'student') {
+      userData['profile.grade'] = grade;
+    }
+
+    const user = await User.create(userData);
+
+    // Generate email verification token
+    const verificationToken = user.getEmailVerificationToken();
+    await user.save({ validateBeforeSave: false });
+
+    // Send verification email
+    try {
+      const verificationUrl = `${req.protocol}://${req.get('host')}/api/v1/auth/verify-email?token=${verificationToken}`;
+      
+      const message = `
+        <h2>Welcome to Jipange Learn, ${user.name}!</h2>
+        <p>Please verify your email address by clicking the link below:</p>
+        <a href="${verificationUrl}" style="background-color: #0ea5e9; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
+          Verify Email Address
+        </a>
+        <p>Or copy and paste this link in your browser:</p>
+        <p>${verificationUrl}</p>
+        <p>This link will expire in 24 hours.</p>
+      `;
+
+      await sendEmail({
+        email: user.email,
+        subject: 'Verify Your Email - Jipange Learn',
+        html: message
+      });
+
+    } catch (emailError) {
+      console.log('Email could not be sent');
+      // Don't throw error - user can request verification email later
+    }
+
+    // Send token response (user can login but will need to verify email for full access)
+    sendTokenResponse(user, 200, res);
+  } catch (error) {
+    next(error);
+  }
+};

@@ -6,7 +6,8 @@ const {
   createAssignment,
   gradeAssignment,
   uploadStudyMaterial,
-  getClassAnalytics
+  getClassAnalytics,
+  getTeacherAssignments // Add this
 } = require('../controllers/teacher');
 
 const router = express.Router();
@@ -18,6 +19,7 @@ router.use(protect, authorize('teacher', 'admin'));
 router.get('/dashboard', getTeacherDashboard);
 router.get('/students', getTeacherStudents);
 router.get('/students/:studentId/progress', getStudentProgressDetails);
+router.get('/assignments', getTeacherAssignments); // Add this route
 router.post('/assignments', createAssignment);
 router.put('/assignments/:assignmentId/submissions/:submissionId/grade', gradeAssignment);
 router.post('/study-materials', uploadSingle('file'), uploadStudyMaterial);

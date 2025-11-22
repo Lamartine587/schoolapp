@@ -1,5 +1,6 @@
-import { createContext, useState, useContext, useEffect } from 'react';
-import { authService } from '../services/api';
+// src/context/AuthContext.jsx
+import React, { createContext, useState, useContext, useEffect } from 'react';
+import axios from 'axios';
 
 const AuthContext = createContext();
 
@@ -14,80 +15,103 @@ export const useAuth = () => {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [token, setToken] = useState(localStorage.getItem('token'));
 
+  // Set axios default headers
   useEffect(() => {
-    checkAuth();
-  }, []);
-
-  const checkAuth = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (token) {
-        const userData = await authService.getMe();
-        setUser(userData.data);
-      }
-    } catch (error) {
-      console.error('Auth check failed:', error);
-      localStorage.removeItem('token');
-    } finally {
-      setLoading(false);
+    if (token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+    } else {
+      delete axios.defaults.headers.common['Authorization'];
     }
-  };
+  }, [token]);
 
   const login = async (email, password) => {
     try {
-      setError('');
-      const response = await authService.login(email, password);
+      const response = await axios.post('/api/v1/auth/login', {
+        email,
+        password
+      });
+
+      const { token: newToken, user: userData } = response.data;
       
-      if (response.success && response.token) {
-        localStorage.setItem('token', response.token);
-        setUser(response.user);
-        return response;
-      }
+      localStorage.setItem('token', newToken);
+      setToken(newToken);
+      setUser(userData);
+      
+      return { success: true, data: response.data };
     } catch (error) {
-      const message = error.error || 'Login failed. Please try again.';
-      setError(message);
-      throw new Error(message);
+      return { 
+        success: false, 
+        error: error.response?.data?.error || 'Login failed' 
+      };
     }
   };
 
   const register = async (userData) => {
     try {
-      setError('');
-      const response = await authService.register(userData);
-      
-      if (response.success && response.token) {
-        localStorage.setItem('token', response.token);
-        setUser(response.user);
-        return response;
-      }
+      const response = await axios.post('/api/v1/auth/register', userData);
+      return { success: true, data: response.data };
     } catch (error) {
-      const message = error.error || 'Registration failed. Please try again.';
-      setError(message);
-      throw new Error(message);
+      return { 
+        success: false, 
+        error: error.response?.data?.error || 'Registration failed' 
+      };
     }
   };
 
   const logout = () => {
     localStorage.removeItem('token');
+    setToken(null);
     setUser(null);
-    authService.logout().catch(console.error);
+    delete axios.defaults.headers.common['Authorization'];
   };
 
-  const updateUser = (userData) => {
-    setUser(prev => ({ ...prev, ...userData }));
+  const verifyEmail = async (verificationToken) => {
+    try {
+      const response = await axios.post('/api/v1/auth/verify-email', {
+        token: verificationToken
+      });
+      return { success: true, data: response.data };
+    } catch (error) {
+      return { 
+        success: false, 
+        error: error.response?.data?.error || 'Email verification failed' 
+      };
+    }
   };
+
+  const fetchUser = async () => {
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const response = await axios.get('/api/v1/auth/me');
+      setUser(response.data.data);
+    } catch (error) {
+      console.error('Failed to fetch user:', error);
+      localStorage.removeItem('token');
+      setToken(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchUser();
+  }, [token]);
 
   const value = {
     user,
     loading,
-    error,
+    token,
     login,
     register,
     logout,
-    updateUser,
-    setError
+    verifyEmail,
+    fetchUser
   };
 
   return (
@@ -96,5 +120,3 @@ export const AuthProvider = ({ children }) => {
     </AuthContext.Provider>
   );
 };
-
-export default AuthContext;

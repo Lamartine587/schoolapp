@@ -248,6 +248,135 @@ exports.getChildConcerns = async (req, res, next) => {
   }
 };
 
+// Add to parent.js controller
+
+// @desc    Get upcoming assignments for parent's children
+// @route   GET /api/v1/parent/upcoming-assignments
+// @access  Private (Parent)
+exports.getUpcomingAssignments = async (req, res, next) => {
+  try {
+    const parentId = req.user.id;
+
+    // Get linked children
+    const childrenRelations = await ParentStudent.find({ 
+      parent: parentId, 
+      verificationStatus: 'verified' 
+    }).populate('student', 'profile.grade');
+
+    const childrenGrades = childrenRelations.map(rel => rel.student.profile.grade);
+    const childrenIds = childrenRelations.map(rel => rel.student._id);
+
+    // Get assignments for children's grades that are due in next 7 days
+    const nextWeek = new Date();
+    nextWeek.setDate(nextWeek.getDate() + 7);
+    
+    const assignments = await Assignment.find({
+      formLevel: { $in: childrenGrades },
+      dueDate: { $lte: nextWeek, $gte: new Date() },
+      isPublished: true
+    })
+      .populate('subject', 'name')
+      .select('title dueDate formLevel subject maxPoints')
+      .sort('dueDate')
+      .limit(10);
+
+    res.status(200).json({
+      success: true,
+      count: assignments.length,
+      data: assignments
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get recent progress for parent's children
+// @route   GET /api/v1/parent/recent-progress
+// @access  Private (Parent)
+exports.getRecentProgress = async (req, res, next) => {
+  try {
+    const parentId = req.user.id;
+
+    // Get linked children
+    const childrenRelations = await ParentStudent.find({ 
+      parent: parentId, 
+      verificationStatus: 'verified' 
+    }).populate('student', 'name profile.avatar');
+
+    const childrenIds = childrenRelations.map(rel => rel.student._id);
+
+    const progress = await Progress.find({ 
+      student: { $in: childrenIds } 
+    })
+      .populate('student', 'name profile.avatar')
+      .populate('subject', 'name')
+      .sort('-createdAt')
+      .limit(10);
+
+    res.status(200).json({
+      success: true,
+      count: progress.length,
+      data: progress
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get parent concerns
+// @route   GET /api/v1/parent/concerns
+// @access  Private (Parent)
+exports.getConcerns = async (req, res, next) => {
+  try {
+    const parentId = req.user.id;
+
+    // Get linked children
+    const childrenRelations = await ParentStudent.find({ 
+      parent: parentId, 
+      verificationStatus: 'verified' 
+    }).populate('student', 'name progress profile.grade');
+
+    const concerns = [];
+
+    for (const relation of childrenRelations) {
+      const child = relation.student;
+      
+      // Academic concerns
+      if (child.progress.averageScore < 50) {
+        concerns.push({
+          type: 'academic',
+          level: 'high',
+          title: `Low Performance - ${child.name}`,
+          description: `${child.name}'s average score is ${child.progress.averageScore}%, which is below the passing grade.`,
+          suggestion: 'Consider additional tutoring and review study habits.',
+          student: child.name,
+          metric: `${child.progress.averageScore}% average`
+        });
+      } else if (child.progress.averageScore < 70) {
+        concerns.push({
+          type: 'academic',
+          level: 'medium',
+          title: `Average Performance - ${child.name}`,
+          description: `${child.name} is performing at an average level (${child.progress.averageScore}%). There is room for improvement.`,
+          suggestion: 'Encourage consistent study routine and provide support.',
+          student: child.name,
+          metric: `${child.progress.averageScore}% average`
+        });
+      }
+
+      // Add more concern logic as needed (attendance, behavior, etc.)
+    }
+
+    res.status(200).json({
+      success: true,
+      count: concerns.length,
+      data: concerns
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Contact teacher
 // @route   POST /api/v1/parent/contact-teacher
 // @access  Private (Parent)
